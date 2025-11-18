@@ -125,87 +125,678 @@ void Devsbot:: begin()
     return;
   }
 }
+// // ============================================================================
+// // ADD TO: check4Gmodule() - Log signal strength after connection
+// // ============================================================================
+// bool Devsbot::check4Gmodule(String apn)
+// {
+//   Serial.println("\n[MODEM] Starting Modem Setup...");
+
+//   if (!modem.init()) 
+//   {
+//     Serial.println("[MODEM] No response. Attempting to Power ON...");
+//     pinMode(powerPin, OUTPUT);
+//     digitalWrite(powerPin, LOW);
+//     delay(100);
+//     digitalWrite(powerPin, HIGH);
+//     delay(1000);
+//     digitalWrite(powerPin, LOW);
+//     Serial.println("[MODEM] Waiting for module to boot (10s)...");
+//     delay(10000);
+    
+//     if (!modem.restart()) 
+//     {
+//       Serial.println("[MODEM] Failed to initialize modem (2nd attempt). Check Hardware/Power.");
+//       return false;
+//     }
+//   }
+
+//   Serial.println("[MODEM] Initialized Successfully");
+//   String name = modem.getModemName();
+//   Serial.print("[MODEM] Name: "); Serial.println(name);
+//   String info = modem.getModemInfo();
+//   Serial.print("[MODEM] Info: "); Serial.println(info);
+
+//   Serial.println("[MODEM] Waiting for network...");
+//   if (!modem.waitForNetwork(30000L)) 
+//   {
+//     Serial.println(" fail");
+//     return false;
+//   }
+//   Serial.println(" success");
+  
+//   if (modem.isNetworkConnected()) 
+//   {
+//     Serial.println("[MODEM] Connected to Network");
+    
+//     // *** NEW: Log signal strength ***
+//     int signalQuality = modem.getSignalQuality();
+//     Serial.print("[MODEM] Signal Quality: "); 
+//     Serial.print(signalQuality);
+//     Serial.print("/31 (");
+    
+//     // Interpretation
+//     if (signalQuality >= 20) Serial.println("Excellent)");
+//     else if (signalQuality >= 15) Serial.println("Good)");
+//     else if (signalQuality >= 10) Serial.println("Fair)");
+//     else if (signalQuality >= 5) Serial.println("Poor - May drop)");
+//     else Serial.println("Very Poor - Unstable)");
+    
+//     // Log to server for remote monitoring
+//     //deviceLog("GPRS Signal: " + String(signalQuality) + "/31");
+//   }
+
+//   Serial.print(F("[MODEM] Connecting to 4G APN: ")); Serial.print(apn);
+//   if (!modem.gprsConnect(apn.c_str())) 
+//   {
+//     Serial.println(" failed");
+//     return false;
+//   }
+//   Serial.println(" success");
+
+//   if (modem.isGprsConnected()) 
+//   {
+//     Serial.println("[MODEM] LTE Internet connected");
+//     return true;
+//   }
+//   else
+//   {
+//     Serial.println("[MODEM] No LTE Internet");
+//     return false;
+//   }
+// }
+
 // ============================================================================
-// ADD TO: check4Gmodule() - Log signal strength after connection
+// ENHANCED: check4Gmodule() - Robust initialization without deviceLog
+// ============================================================================
+// bool Devsbot::check4Gmodule(String apn)
+// {
+//   Serial.println("\n[MODEM] ========== Starting Modem Setup ==========");
+
+//   // *** STEP 1: Hardware Power Cycle (if modem not responding) ***
+//   if (!modem.init()) 
+//   {
+//     Serial.println("[MODEM] No response. Performing hardware power cycle...");
+    
+//     pinMode(powerPin, OUTPUT);
+//     digitalWrite(powerPin, LOW);
+//     delay(100);
+//     digitalWrite(powerPin, HIGH);
+//     delay(1000);
+//     digitalWrite(powerPin, LOW);
+//     Serial.println("[MODEM] Waiting for module to boot (15s)...");
+//     delay(15000); // Increased from 10s to 15s for reliable boot
+    
+//     if (!modem.restart()) 
+//     {
+//       Serial.println("[MODEM] ✗ CRITICAL ERROR: Failed to initialize after power cycle");
+//       Serial.println("[MODEM] → Check: Power supply (need 5V/2A minimum)");
+//       Serial.println("[MODEM] → Check: Serial connections (TX/RX pins)");
+//       return false;
+//     }
+//   }
+
+//   Serial.println("[MODEM] Module Initialized Successfully");
+//   String name = modem.getModemName();
+//   Serial.print("[MODEM] Name: "); Serial.println(name);
+//   String info = modem.getModemInfo();
+//   Serial.print("[MODEM] Info: "); Serial.println(info);
+
+//   // *** STEP 2: Pre-Configuration AT Commands ***
+//   Serial.println("[MODEM] Applying configuration AT commands...");
+  
+//   // Disable echo
+//   modem.sendAT(GF("E0"));
+//   modem.waitResponse();
+  
+//   // Set verbose error reporting
+//   modem.sendAT(GF("+CMEE=2"));
+//   modem.waitResponse();
+  
+//   // Configure network mode (Automatic: 2)
+//   modem.sendAT(GF("+CNMP=2"));
+//   if (modem.waitResponse(10000L) != 1) {
+//     Serial.println("[MODEM] Warning: Failed to set network mode");
+//   }
+  
+//   // Set preferred mode order: LTE > WCDMA > GSM
+//   modem.sendAT(GF("+CMNB=3")); 
+//   modem.waitResponse();
+  
+//   // Enable registration URCs
+//   modem.sendAT(GF("+CREG=1"));
+//   modem.waitResponse();
+  
+//   // Check for any existing errors
+//   String errorInfo = "";
+//   modem.sendAT(GF("+CEER"));
+//   modem.waitResponse(1000L, errorInfo);
+//   Serial.print("[MODEM] Previous Error Info: "); Serial.println(errorInfo);
+
+//   // *** STEP 3: Check SIM Card Status (WITH SAFETY FLUSH & RETRY) ***
+//   Serial.println("[MODEM] Checking SIM card status...");
+  
+//   // 1. SAFETY FLUSH: Clear any old messages (like +CEER) from the buffer
+//   while(modem.stream.available()) { modem.stream.read(); }
+
+//   String simStatus = "";
+//   // 2. RETRY LOOP: Try 5 times because SIMs take time to init after boot
+//   for (int i = 0; i < 5; i++) {
+//       modem.sendAT(GF("+CPIN?"));
+//       if (modem.waitResponse(5000L, simStatus) == 1) {
+//           if (simStatus.indexOf("READY") >= 0) break; // Success!
+//           if (simStatus.indexOf("SIM PIN") >= 0 || simStatus.indexOf("SIM PUK") >= 0) break; // Locked
+//       }
+//       Serial.print("."); 
+//       delay(1000);
+//   }
+//   Serial.println();
+//   Serial.print("[MODEM] SIM Status: "); Serial.println(simStatus);
+  
+//   if (simStatus.indexOf("READY") >= 0) {
+//     Serial.println("[MODEM] ✓ SIM card detected and ready");
+//   } else if (simStatus.indexOf("SIM PIN") >= 0) {
+//     Serial.println("[MODEM] ✗ CRITICAL ERROR: SIM card requires PIN unlock");
+//     return false;
+//   } else if (simStatus.indexOf("SIM PUK") >= 0) {
+//     Serial.println("[MODEM] ✗ CRITICAL ERROR: SIM locked with PUK");
+//     return false;
+//   } else {
+//     Serial.println("[MODEM] ✗ CRITICAL ERROR: SIM card not ready - " + simStatus);
+//     return false;
+//   }
+
+//   // Get SIM details
+//   modem.sendAT(GF("+CCID"));
+//   String iccid = "";
+//   if (modem.waitResponse(1000L, iccid) == 1) {
+//     Serial.print("[MODEM] SIM ICCID: "); Serial.println(iccid);
+//   }
+
+//   // *** STEP 4: Wait for Network Registration ***
+//   Serial.println("[MODEM] Waiting for network registration...");
+//   uint8_t netAttempts = 0;
+//   const uint8_t maxNetAttempts = 3;
+  
+//   while (netAttempts < maxNetAttempts) {
+//     netAttempts++;
+//     Serial.printf("[MODEM] Network registration attempt %d/%d (timeout: 60s)\n", netAttempts, maxNetAttempts);
+    
+//     if (modem.waitForNetwork(60000L)) { 
+//       Serial.println("[MODEM] ✓ Successfully registered on network");
+//       break;
+//     }
+    
+//     if (netAttempts < maxNetAttempts) {
+//       Serial.println("[MODEM] ✗ Registration failed, checking status...");
+//       modem.sendAT(GF("+CREG?"));
+//       String regStatus = "";
+//       modem.waitResponse(1000L, regStatus);
+//       Serial.print("[MODEM] Registration status: "); Serial.println(regStatus);
+      
+//       modem.sendAT(GF("+COPS?"));
+//       String operatorInfo = "";
+//       modem.waitResponse(1000L, operatorInfo);
+//       Serial.print("[MODEM] Operator scan: "); Serial.println(operatorInfo);
+      
+//       Serial.println("[MODEM] Retrying network registration...");
+//       delay(5000);
+//     }
+//   }
+  
+//   if (!modem.isNetworkConnected()) {
+//     Serial.println("[MODEM] ✗ CRITICAL ERROR: Failed to register on network after all attempts");
+//     return false;
+//   }
+
+//   // *** STEP 5: Check Signal Quality ***
+//   int signalQuality = modem.getSignalQuality();
+//   Serial.print("[MODEM] Signal Quality: "); 
+//   Serial.print(signalQuality);
+//   Serial.println("/31");
+  
+//   if (signalQuality == 0 || signalQuality == 99) {
+//     Serial.println("[MODEM] ✗ CRITICAL ERROR: No cellular signal detected");
+//     return false;
+//   } 
+
+//   // *** STEP 6: Connect to GPRS/Data Service ***
+//   Serial.print("[MODEM] Connecting to GPRS with APN: "); Serial.println(apn);
+  
+//   if (modem.isGprsConnected()) {
+//     Serial.println("[MODEM] Disconnecting existing GPRS session...");
+//     modem.gprsDisconnect();
+//     delay(2000);
+//   }
+  
+//   // Configure APN
+//   Serial.println("[MODEM] Configuring APN...");
+//   modem.sendAT(GF("+CGDCONT=1,\"IP\",\""), apn, GF("\""));
+//   modem.waitResponse();
+  
+//   // Configure DNS (Critical for A7672 SSL)
+//   modem.sendAT(GF("+CDNSCFG=\"8.8.8.8\",\"8.8.4.4\""));
+//   modem.waitResponse();
+
+//   // Attempt GPRS connection
+//   uint8_t gprsAttempts = 0;
+//   const uint8_t maxGprsAttempts = 3;
+//   bool gprsConnected = false;
+  
+//   while (gprsAttempts < maxGprsAttempts && !gprsConnected) {
+//     gprsAttempts++;
+//     Serial.printf("[MODEM] GPRS connection attempt %d/%d (timeout: 30s)\n", gprsAttempts, maxGprsAttempts);
+    
+//     if (modem.gprsConnect(apn.c_str())) {
+//       gprsConnected = true;
+//       Serial.println("[MODEM] ✓ GPRS connected successfully");
+//     } else {
+//       Serial.println("[MODEM] ✗ GPRS connection failed");
+      
+//       modem.sendAT(GF("+CEER"));
+//       String errorReason = "";
+//       modem.waitResponse(1000L, errorReason);
+//       Serial.print("[MODEM] Error reason: "); Serial.println(errorReason);
+      
+//       if (gprsAttempts < maxGprsAttempts) {
+//         Serial.println("[MODEM] Waiting 5s before retry...");
+//         delay(5000);
+//       }
+//     }
+//   }
+  
+//   if (!gprsConnected) {
+//     Serial.println("[MODEM] ✗ CRITICAL ERROR: Failed to connect GPRS after all attempts");
+//     return false;
+//   }
+
+//   // *** STEP 7: Verify Internet Connectivity ***
+//   if (!modem.isGprsConnected()) {
+//     Serial.println("[MODEM] ✗ CRITICAL ERROR: GPRS not connected after successful connect!");
+//     return false;
+//   }
+  
+//   Serial.println("[MODEM] ✓ LTE/GPRS Data connection established");
+//   String ipAddress = modem.getLocalIP();
+//   Serial.print("[MODEM] Assigned IP Address: "); Serial.println(ipAddress);
+
+//   // *** STEP 8: Configure for Stable Operation ***
+//   modem.sendAT(GF("+CMGF=1")); // Text mode for SMS
+//   modem.waitResponse();
+//   modem.sendAT(GF("+CNMI=0,0,0,0,0")); // Disable SMS URCs
+//   modem.waitResponse();
+  
+//   // Enable TCP Keepalive to prevent network from dropping connection
+//   modem.sendAT(GF("+CTCPKA=1,120,5,3")); 
+//   modem.waitResponse();
+
+//   Serial.println("[MODEM] ========== Setup Complete ==========\n");
+//   return true;
+// }
+
+
+// ============================================================================
+// ENHANCED: check4Gmodule() - Sets APN *before* registration to fix LTE Denied
 // ============================================================================
 bool Devsbot::check4Gmodule(String apn)
 {
-  Serial.println("\n[MODEM] Starting Modem Setup...");
+  Serial.println("\n[MODEM] ========== Starting Modem Setup ==========");
 
+  // *** STEP 1: Hardware Power Cycle (if modem not responding) ***
   if (!modem.init()) 
   {
-    Serial.println("[MODEM] No response. Attempting to Power ON...");
+    Serial.println("[MODEM] No response. Performing hardware power cycle...");
+    
     pinMode(powerPin, OUTPUT);
     digitalWrite(powerPin, LOW);
     delay(100);
     digitalWrite(powerPin, HIGH);
     delay(1000);
     digitalWrite(powerPin, LOW);
-    Serial.println("[MODEM] Waiting for module to boot (10s)...");
-    delay(10000);
+    Serial.println("[MODEM] Waiting for module to boot (15s)...");
+    delay(15000); // Increased from 10s to 15s for reliable boot
     
     if (!modem.restart()) 
     {
-      Serial.println("[MODEM] Failed to initialize modem (2nd attempt). Check Hardware/Power.");
+      Serial.println("[MODEM] ✗ CRITICAL ERROR: Failed to initialize after power cycle");
+      Serial.println("[MODEM] → Check: Power supply (need 5V/2A minimum)");
+      Serial.println("[MODEM] → Check: Serial connections (TX/RX pins)");
       return false;
     }
   }
 
-  Serial.println("[MODEM] Initialized Successfully");
+  Serial.println("[MODEM] Module Initialized Successfully");
   String name = modem.getModemName();
   Serial.print("[MODEM] Name: "); Serial.println(name);
   String info = modem.getModemInfo();
   Serial.print("[MODEM] Info: "); Serial.println(info);
 
-  Serial.println("[MODEM] Waiting for network...");
-  if (!modem.waitForNetwork(30000L)) 
-  {
-    Serial.println(" fail");
-    return false;
-  }
-  Serial.println(" success");
+  // *** STEP 2: Pre-Configuration AT Commands ***
+  Serial.println("[MODEM] Applying configuration AT commands...");
   
-  if (modem.isNetworkConnected()) 
-  {
-    Serial.println("[MODEM] Connected to Network");
-    
-    // *** NEW: Log signal strength ***
-    int signalQuality = modem.getSignalQuality();
-    Serial.print("[MODEM] Signal Quality: "); 
-    Serial.print(signalQuality);
-    Serial.print("/31 (");
-    
-    // Interpretation
-    if (signalQuality >= 20) Serial.println("Excellent)");
-    else if (signalQuality >= 15) Serial.println("Good)");
-    else if (signalQuality >= 10) Serial.println("Fair)");
-    else if (signalQuality >= 5) Serial.println("Poor - May drop)");
-    else Serial.println("Very Poor - Unstable)");
-    
-    // Log to server for remote monitoring
-    //deviceLog("GPRS Signal: " + String(signalQuality) + "/31");
+  // Disable echo
+  modem.sendAT(GF("E0"));
+  modem.waitResponse();
+  
+  // Set verbose error reporting
+  modem.sendAT(GF("+CMEE=2"));
+  modem.waitResponse();
+  
+  // Configure network mode (Automatic: 2)
+  modem.sendAT(GF("+CNMP=2"));
+  if (modem.waitResponse(10000L) != 1) {
+    Serial.println("[MODEM] Warning: Failed to set network mode");
   }
+  
+  // Set preferred mode order: LTE > WCDMA > GSM
+  modem.sendAT(GF("+CMNB=3")); 
+  modem.waitResponse();
+  
+  // Enable registration URCs
+  modem.sendAT(GF("+CREG=1"));
+  modem.sendAT(GF("+CEREG=1")); // Also enable LTE registration URCs
+  modem.waitResponse();
+  
+  // Check for any existing errors
+  String errorInfo = "";
+  modem.sendAT(GF("+CEER"));
+  modem.waitResponse(1000L, errorInfo);
+  Serial.print("[MODEM] Previous Error Info: "); Serial.println(errorInfo);
 
-  Serial.print(F("[MODEM] Connecting to 4G APN: ")); Serial.print(apn);
-  if (!modem.gprsConnect(apn.c_str())) 
-  {
-    Serial.println(" failed");
+  // *** STEP 3: Check SIM Card Status (WITH SAFETY FLUSH & RETRY) ***
+  Serial.println("[MODEM] Checking SIM card status...");
+  
+  // 1. SAFETY FLUSH: Clear any old messages (like +CEER) from the buffer
+  while(modem.stream.available()) { modem.stream.read(); }
+
+  String simStatus = "";
+  // 2. RETRY LOOP: Try 5 times because SIMs take time to init after boot
+  for (int i = 0; i < 5; i++) {
+      modem.sendAT(GF("+CPIN?"));
+      if (modem.waitResponse(5000L, simStatus) == 1) {
+          if (simStatus.indexOf("READY") >= 0) break; // Success!
+          if (simStatus.indexOf("SIM PIN") >= 0 || simStatus.indexOf("SIM PUK") >= 0) break; // Locked
+      }
+      Serial.print("."); 
+      delay(1000);
+  }
+  Serial.println();
+  Serial.print("[MODEM] SIM Status: "); Serial.println(simStatus);
+  
+  if (simStatus.indexOf("READY") >= 0) {
+    Serial.println("[MODEM] ✓ SIM card detected and ready");
+  } else if (simStatus.indexOf("SIM PIN") >= 0) {
+    Serial.println("[MODEM] ✗ CRITICAL ERROR: SIM card requires PIN unlock");
+    return false;
+  } else if (simStatus.indexOf("SIM PUK") >= 0) {
+    Serial.println("[MODEM] ✗ CRITICAL ERROR: SIM locked with PUK");
+    return false;
+  } else {
+    Serial.println("[MODEM] ✗ CRITICAL ERROR: SIM card not ready - " + simStatus);
     return false;
   }
-  Serial.println(" success");
 
-  if (modem.isGprsConnected()) 
-  {
-    Serial.println("[MODEM] LTE Internet connected");
-    return true;
+  // Get SIM details
+  modem.sendAT(GF("+CCID"));
+  String iccid = "";
+  if (modem.waitResponse(1000L, iccid) == 1) {
+    Serial.print("[MODEM] SIM ICCID: "); Serial.println(iccid);
   }
-  else
-  {
-    Serial.println("[MODEM] No LTE Internet");
+
+  // *** STEP 3.5: Configure APN (CRITICAL FIX FOR JIO/AIRTEL SWAPPING) ***
+  // We must set the correct APN (or clear the old one) *before* the modem tries 
+  // to attach to the LTE network. Otherwise, the network may reject the attach 
+  // request because of a mismatched APN from the previous session.
+  Serial.println("[MODEM] Configuring APN (Pre-Registration)...");
+  Serial.print("Setting APN to: "); Serial.println(apn.length() > 0 ? apn : "[BLANK - Auto]");
+  modem.sendAT(GF("+CGDCONT=1,\"IP\",\""), apn, GF("\""));
+  modem.waitResponse();
+
+  // *** STEP 4: Wait for Network Registration ***
+  Serial.println("[MODEM] Waiting for network registration...");
+  uint8_t netAttempts = 0;
+  const uint8_t maxNetAttempts = 3;
+  
+  while (netAttempts < maxNetAttempts) {
+    netAttempts++;
+    Serial.printf("[MODEM] Network registration attempt %d/%d (timeout: 60s)\n", netAttempts, maxNetAttempts);
+    
+    if (modem.waitForNetwork(60000L)) { 
+      Serial.println("[MODEM] ✓ Successfully registered on network");
+      break;
+    }
+    
+    if (netAttempts < maxNetAttempts) {
+      Serial.println("[MODEM] ✗ Registration failed, checking status...");
+      modem.sendAT(GF("+CREG?"));
+      String regStatus = "";
+      modem.waitResponse(1000L, regStatus);
+      Serial.print("[MODEM] GSM Registration status: "); Serial.println(regStatus);
+
+      modem.sendAT(GF("+CEREG?"));
+      String lteStatus = "";
+      modem.waitResponse(1000L, lteStatus);
+      Serial.print("[MODEM] LTE Registration status: "); Serial.println(lteStatus);
+      
+      modem.sendAT(GF("+COPS?"));
+      String operatorInfo = "";
+      modem.waitResponse(1000L, operatorInfo);
+      Serial.print("[MODEM] Operator scan: "); Serial.println(operatorInfo);
+      
+      Serial.println("[MODEM] Retrying network registration...");
+      delay(5000);
+    }
+  }
+  
+  if (!modem.isNetworkConnected()) {
+    Serial.println("[MODEM] ✗ CRITICAL ERROR: Failed to register on network after all attempts");
     return false;
   }
+
+  // *** STEP 5: Check Signal Quality ***
+  int signalQuality = modem.getSignalQuality();
+  Serial.print("[MODEM] Signal Quality: "); 
+  Serial.print(signalQuality);
+  Serial.println("/31");
+  
+  if (signalQuality == 0 || signalQuality == 99) {
+    Serial.println("[MODEM] ✗ CRITICAL ERROR: No cellular signal detected");
+    return false;
+  } 
+
+  // *** STEP 6: Connect to GPRS/Data Service ***
+  Serial.print("[MODEM] Connecting to GPRS...");
+  
+  if (modem.isGprsConnected()) {
+    Serial.println("[MODEM] Disconnecting existing GPRS session...");
+    modem.gprsDisconnect();
+    delay(2000);
+  }
+  
+  // Configure DNS (Critical for A7672 SSL)
+  modem.sendAT(GF("+CDNSCFG=\"8.8.8.8\",\"8.8.4.4\""));
+  modem.waitResponse();
+
+  // Attempt GPRS connection
+  uint8_t gprsAttempts = 0;
+  const uint8_t maxGprsAttempts = 3;
+  bool gprsConnected = false;
+  
+  while (gprsAttempts < maxGprsAttempts && !gprsConnected) {
+    gprsAttempts++;
+    Serial.printf("[MODEM] GPRS connection attempt %d/%d (timeout: 30s)\n", gprsAttempts, maxGprsAttempts);
+    
+    if (modem.gprsConnect(apn.c_str())) {
+      gprsConnected = true;
+      Serial.println("[MODEM] ✓ GPRS connected successfully");
+    } else {
+      Serial.println("[MODEM] ✗ GPRS connection failed");
+      
+      modem.sendAT(GF("+CEER"));
+      String errorReason = "";
+      modem.waitResponse(1000L, errorReason);
+      Serial.print("[MODEM] Error reason: "); Serial.println(errorReason);
+      
+      if (gprsAttempts < maxGprsAttempts) {
+        Serial.println("[MODEM] Waiting 5s before retry...");
+        delay(5000);
+      }
+    }
+  }
+  
+  if (!gprsConnected) {
+    Serial.println("[MODEM] ✗ CRITICAL ERROR: Failed to connect GPRS after all attempts");
+    return false;
+  }
+
+  // *** STEP 7: Verify Internet Connectivity ***
+  if (!modem.isGprsConnected()) {
+    Serial.println("[MODEM] ✗ CRITICAL ERROR: GPRS not connected after successful connect!");
+    return false;
+  }
+  
+  Serial.println("[MODEM] ✓ LTE/GPRS Data connection established");
+  String ipAddress = modem.getLocalIP();
+  Serial.print("[MODEM] Assigned IP Address: "); Serial.println(ipAddress);
+
+  // *** STEP 8: Configure for Stable Operation ***
+  modem.sendAT(GF("+CMGF=1")); // Text mode for SMS
+  modem.waitResponse();
+  modem.sendAT(GF("+CNMI=0,0,0,0,0")); // Disable SMS URCs
+  modem.waitResponse();
+  
+  // Enable TCP Keepalive to prevent network from dropping connection
+  modem.sendAT(GF("+CTCPKA=1,120,5,3")); 
+  modem.waitResponse();
+
+  Serial.println("[MODEM] ========== Setup Complete ==========\n");
+  return true;
 }
 
+
+
+// ============================================================================
+// NEW: diagnoseModemIssues() - Diagnostics without deviceLog
+// ============================================================================
+bool Devsbot::diagnoseModemIssues()
+{
+  Serial.println("\n[MODEM DIAGNOSTICS] ==================== Starting ====================");
+  
+  // Test 1: Basic AT communication
+  Serial.println("[TEST 1] Basic AT Communication...");
+  modem.sendAT("");
+  if (modem.waitResponse(1000L) == 1) {
+    Serial.println("  ✓ Modem responding to AT commands");
+  } else {
+    Serial.println("  ✗ FAIL: Modem not responding");
+    return false;
+  }
+  
+  // Test 2: SIM Card Detection
+  Serial.println("[TEST 2] SIM Card Detection...");
+  modem.sendAT(GF("+CPIN?"));
+  String simResponse = "";
+  if (modem.waitResponse(5000L, simResponse) == 1) {
+    Serial.print("  SIM Status: "); Serial.println(simResponse);
+    if (simResponse.indexOf("READY") >= 0) {
+      Serial.println("  ✓ SIM card detected and ready");
+    } else {
+      Serial.println("  ✗ FAIL: SIM card issue - " + simResponse);
+      return false;
+    }
+  } else {
+    Serial.println("  ✗ FAIL: No SIM card detected");
+    return false;
+  }
+  
+  // Test 3: SIM Card Info
+  Serial.println("[TEST 3] SIM Card Information...");
+  modem.sendAT(GF("+CCID"));
+  String iccid = "";
+  if (modem.waitResponse(1000L, iccid) == 1) {
+    Serial.print("  ICCID: "); Serial.println(iccid);
+  }
+  
+  modem.sendAT(GF("+CIMI"));
+  String imsi = "";
+  if (modem.waitResponse(1000L, imsi) == 1) {
+    Serial.print("  IMSI: "); Serial.println(imsi);
+  }
+  
+  // Test 4: Network Registration
+  Serial.println("[TEST 4] Network Registration Status...");
+  modem.sendAT(GF("+CREG?"));
+  String regStatus = "";
+  modem.waitResponse(1000L, regStatus);
+  Serial.print("  Registration: "); Serial.println(regStatus);
+  
+  // Check LTE Registration (Critical for Jio)
+  modem.sendAT(GF("+CEREG?"));
+  String lteStatus = "";
+  modem.waitResponse(1000L, lteStatus);
+  Serial.print("  LTE Registration (+CEREG): "); Serial.println(lteStatus);
+  
+  if (regStatus.indexOf(",1") >= 0 || regStatus.indexOf(",5") >= 0 || 
+      lteStatus.indexOf(",1") >= 0 || lteStatus.indexOf(",5") >= 0) {
+      Serial.println("  ✓ Network Registered (Home or Roaming)");
+  } else if (regStatus.indexOf(",3") >= 0 || lteStatus.indexOf(",3") >= 0) {
+      Serial.println("  ✗ CRITICAL: Registration DENIED. Check SIM/Plan.");
+  } else {
+      Serial.println("  ✗ Not Registered (Searching...)");
+  }
+
+  // Test 5: Operator Information
+  Serial.println("[TEST 5] Network Operator...");
+  modem.sendAT(GF("+COPS?"));
+  String operatorInfo = "";
+  modem.waitResponse(1000L, operatorInfo);
+  Serial.print("  Operator: "); Serial.println(operatorInfo);
+  
+  // Test 6: Signal Quality
+  Serial.println("[TEST 6] Signal Quality...");
+  int signalQuality = modem.getSignalQuality();
+  Serial.print("  RSSI: "); Serial.print(signalQuality); Serial.println("/31");
+  
+  if (signalQuality == 0 || signalQuality == 99) {
+    Serial.println("  ✗ NO SIGNAL");
+    return false;
+  } else {
+    Serial.println("  ✓ Signal Detected");
+  }
+  
+  // Test 7: Network Technology
+  Serial.println("[TEST 7] Network Technology...");
+  modem.sendAT(GF("+COPS=3,2"));
+  modem.waitResponse();
+  modem.sendAT(GF("+COPS?"));
+  String netTech = "";
+  modem.waitResponse(1000L, netTech);
+  Serial.print("  Network: "); Serial.println(netTech);
+  
+  // Test 8: APN Configuration
+  Serial.println("[TEST 8] APN Configuration...");
+  modem.sendAT(GF("+CGDCONT?"));
+  String apnConfig = "";
+  modem.waitResponse(1000L, apnConfig);
+  Serial.print("  Configured APNs: "); Serial.println(apnConfig);
+  
+  // Test 9: PDP Context Status
+  Serial.println("[TEST 9] Data Connection Status...");
+  modem.sendAT(GF("+CGACT?"));
+  String pdpStatus = "";
+  modem.waitResponse(1000L, pdpStatus);
+  Serial.print("  PDP Context: "); Serial.println(pdpStatus);
+  
+  // Test 10: IP Address
+  if (modem.isGprsConnected()) {
+    Serial.println("[TEST 10] IP Address Assignment...");
+    String ipAddress = modem.getLocalIP();
+    Serial.print("  Assigned IP: "); Serial.println(ipAddress);
+  }
+  
+  Serial.println("[MODEM DIAGNOSTICS] ==================== Complete ====================\n");
+  return true;
+}
 
 
 void Devsbot:: RWToEEPROM(const char* authToken) //perform both read and write 
@@ -1479,47 +2070,59 @@ void Devsbot:: deviceProvisionData()
   debugLogln("deviceProvisionData End");
 }
 
-// --- UPDATED: saveNetworkData includes APN ---
-void Devsbot :: saveNetworkData(String ssid, String password, String apn, String type)
+// ============================================================================
+// UPDATED: saveNetworkData() - Fixes APN not updating/clearing
+// ============================================================================
+void Devsbot::saveNetworkData(String ssid, String password, String apn, String type)
 {
-  String saveNetworkData="";
-  StaticJsonDocument<512> netDoc; 
+  String saveNetworkData = "";
+  StaticJsonDocument<512> netDoc;
+  
   if (SPIFFS.exists("/network_data.json"))
       SPIFFS.remove("/network_data.json"); 
 
-  Serial.print("ssid : ");Serial.println(ssid);
-  Serial.print("pass : ");Serial.println(password);
-  Serial.print("apn : ");Serial.println(apn);
-  Serial.print("type : ");Serial.println(type);
-  Serial.print("apssid : ");Serial.println(apSSID);
+  Serial.print("ssid : "); Serial.println(ssid);
+  Serial.print("pass : "); Serial.println(password);
+  Serial.print("apn : "); Serial.println(apn);
+  Serial.print("type : "); Serial.println(type);
 
   File file = SPIFFS.open("/network_data.json", "w");
   if (!file)
   {
-    Serial.println("Failed to open provision_data.txt for writing.");
+    Serial.println("Failed to open network_data.json for writing.");
     return;
   }
-
-  Serial.println("Writing provisioning data to SPIFFS...");
  
   // FIXED LOGIC:
-  // Only revert to old settings if WiFi (0) is selected BUT ssid is empty.
-  // For GPRS (1), ssid/password can be empty.
-  if(type == "0" && (ssid == "" || password == ""))
+  // 1. If setting GPRS (Type 1), ALWAYS save the provided APN (even if empty).
+  //    This allows you to clear "jionet" and rely on auto-detection.
+  // 2. If setting WiFi (Type 0) but no creds provided, revert to old settings.
+  
+  if (type == "1") 
   {
-    // Invalid WiFi config -> Revert to old
-    netDoc["ssid"] = cnfSsid;
-    netDoc["password"] = cnfPass;
-    netDoc["apn"] = deviceGprsApn;
-    netDoc["connectivity"] = connectivityType;
+      // GPRS Configuration
+      netDoc["connectivity"] = "1";
+      netDoc["apn"] = apn; // Directly save what was sent (allows clearing APN)
+      
+      // Keep existing WiFi settings just in case
+      netDoc["ssid"] = cnfSsid;
+      netDoc["password"] = cnfPass;
   }
-  else
+  else if (type == "0")
   {
-    // Valid config (WiFi with creds OR GPRS)
-    netDoc["ssid"] = ssid;
-    netDoc["password"] = password;
-    netDoc["apn"] = (apn != "") ? apn : deviceGprsApn; // Keep old APN if not provided
-    netDoc["connectivity"] = type;
+      // WiFi Configuration
+      if (ssid == "" || password == "") {
+          // Invalid WiFi config -> Keep old settings
+          netDoc["ssid"] = cnfSsid;
+          netDoc["password"] = cnfPass;
+          netDoc["connectivity"] = connectivityType; // Keep old type
+      } else {
+          netDoc["ssid"] = ssid;
+          netDoc["password"] = password;
+          netDoc["connectivity"] = "0";
+      }
+      // Keep existing APN
+      netDoc["apn"] = deviceGprsApn;
   }
   
   netDoc["apssid"] = apSSID;
@@ -1529,18 +2132,19 @@ void Devsbot :: saveNetworkData(String ssid, String password, String apn, String
   else 
     Serial.println("JSON saved successfully");
   
-  Serial.print("saveNetworkData : ");Serial.println(saveNetworkData);
+  Serial.print("saveNetworkData : "); Serial.println(saveNetworkData);
   file.print(saveNetworkData);
   file.close();
 
-  if(SPIFFS.exists("/Devsbot_Document.json") && ApNetworkFlag==0 )
+  if (SPIFFS.exists("/Devsbot_Document.json") && ApNetworkFlag == 0)
   {
     readNetworkData();
     connectToNetwork();
   }
   else
   {
-    debugLogln("Network data saved, restarting ESP32...");
+    Serial.println("Network data saved, restarting ESP32...");
+    delay(1000);
     ESP.restart(); 
   }
 }
@@ -1671,7 +2275,7 @@ bool Devsbot::getNetworkDetails()
     // Serve the configuration page in esp32
 
   /** Serve the configuration page runs in ESP32 */
-        //  { String html = R"rawliteral(<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>NTS IoT Gateway</title><style>body { font-family: Arial, sans-serif; padding: 20px; background-color: #f4f4f4; } h2, h3 { color: #0056b3; } form { margin-bottom: 20px; } label { display: block; margin: 10px 0 5px; font-weight: bold; } input, select { margin: 5px 0; padding: 10px; width: 100%; border: 1px solid #ccc; border-radius: 5px; } .btn { margin-top: 10px; padding: 10px 20px; color: white; background-color: #0073e6; border: none; border-radius: 5px; cursor: pointer; } .btn:hover { background-color: #0056b3; } .container { max-width: 600px; margin: auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 0 10px rgba(0, 0, 0, 0.1); } #serialMonitor { background-color: #1e1e1e; color: #00ff00; padding: 10px; border-radius: 5px; height: 200px; overflow-y: auto; font-family: monospace; margin-top: 20px; } .monitor-controls { margin-top: 10px; display: flex; gap: 10px; } .timestamp { color: #888; margin-right: 8px; }</style></head><body><div class="container"><h2>NTS IoT Gateway</h2><p>Hardware version-V1.0/Firmware version-V1.0</p><form action="/provision" method="post"><h3>Provision</h3><label for="connectivity">Connectivity Type:</label><select id="connectivity" name="connectivity" required><option value="wifi">Wi-Fi</option><option value="gprs">GPRS</option><option value="ethernet">Ethernet</option></select><h3>Wi-Fi Configuration</h3><label for="ssid">SSID:</label><input type="text" id="ssid" name="ssid" placeholder="Enter SSID"><label for="password">Password:</label><input type="text" id="password" name="password" placeholder="Enter Password"><h3>GPRS Configuration</h3><label for="apn">APN:</label><select id="apn" name="apn"><option value="">None</option><option value="airtelgprs.com">Airtel</option><option value="JioNet">Jio</option><option value="www">VI</option><option value="custom">Custom</option></select><input type="text" id="customApn" name="customApn" placeholder="Enter Custom APN" style="display: none;"><script>const apnDropdown = document.getElementById('apn');const customApnInput = document.getElementById('customApn');apnDropdown.addEventListener('change', function () {if (apnDropdown.value === 'custom') {customApnInput.style.display = 'block';customApnInput.required = true;} else {customApnInput.style.display = 'none';customApnInput.value = '';customApnInput.required = false;}});</script><h3>Ethernet Configuration</h3><label for="ip">IP Address:</label><input type="text" id="ip" name="ip" placeholder="Enter IP Address"><label for="gateway">Gateway:</label><input type="text" id="gateway" name="gateway" placeholder="Enter Gateway"><label for="subnet">Subnet:</label><input type="text" id="subnet" name="subnet" placeholder="Enter Subnet"><button type="submit" class="btn">Provision</button></form><form action="/remove" method="post"><button type="submit" class="btn">Remove Provision Data</button></form><h3>Debug Console</h3><div id="serialMonitor"></div><div class="monitor-controls"><button onclick="clearMonitor()" class="btn">Clear</button><button onclick="toggleAutoscroll()" id="autoscrollBtn" class="btn">Disable Autoscroll</button></div></div><script>const serialMonitor = document.getElementById('serialMonitor');let autoscroll = true;const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';const ws = new WebSocket(wsProtocol + '//' + window.location.host + '/ws');function getTimestamp() {const now = new Date();return now.toLocaleTimeString();}function appendMessage(message, color = '#00ff00') {const newLine = document.createElement('div');const timestamp = document.createElement('span');timestamp.className = 'timestamp';timestamp.textContent = `[${getTimestamp()}]`;const messageSpan = document.createElement('span');messageSpan.textContent = message;messageSpan.style.color = color;newLine.appendChild(timestamp);newLine.appendChild(messageSpan);serialMonitor.appendChild(newLine);if (autoscroll) {serialMonitor.scrollTop = serialMonitor.scrollHeight;}while (serialMonitor.childNodes.length > 100) {serialMonitor.removeChild(serialMonitor.firstChild);}}function clearMonitor() {serialMonitor.innerHTML = '';appendMessage('Monitor cleared', '#ffff00');}function toggleAutoscroll() {autoscroll = !autoscroll;const btn = document.getElementById('autoscrollBtn');btn.textContent = autoscroll ? 'Disable Autoscroll' : 'Enable Autoscroll';appendMessage(`Autoscroll ${autoscroll ? 'enabled' : 'disabled'}`, '#ffff00');}ws.onmessage = function(event) {appendMessage(event.data);};ws.onclose = function() {appendMessage('WebSocket Connection Closed', '#ff0000');};ws.onerror = function() {appendMessage('WebSocket Error Occurred', '#ff0000');};document.querySelector('form[action="/provision"]').addEventListener('submit', function(e) {appendMessage('Submitting provision data...', '#00ffff');});document.querySelector('form[action="/remove"]').addEventListener('submit', function(e) {appendMessage('Removing provision data...', '#ff9900');});</script></body></html>)rawliteral";
+        //  { String html = R"rawliteral(<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>NTS IoT Gateway</title><style>body { font-family: Arial, sans-serif; padding: 20px; background-color: #f4f4f4; } h2, h3 { color: #0056b3; } form { margin-bottom: 20px; } label { display: block; margin: 10px 0 5px; font-weight: bold; } input, select { margin: 5px 0; padding: 10px; width: 100%; border: 1px solid #ccc; border-radius: 5px; } .btn { margin-top: 10px; padding: 10px 20px; color: white; background-color: #0073e6; border: none; border-radius: 5px; cursor: pointer; } .btn:hover { background-color: #0056b3; } .container { max-width: 600px; margin: auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 0 10px rgba(0, 0, 0, 0.1); } #serialMonitor { background-color: #1e1e1e; color: #00ff00; padding: 10px; border-radius: 5px; height: 200px; overflow-y: auto; font-family: monospace; margin-top: 20px; } .monitor-controls { margin-top: 10px; display: flex; gap: 10px; } .timestamp { color: #888; margin-right: 8px; }</style></head><body><div class="container"><h2>NTS IoT Gateway</h2><p>Hardware version-V1.0/Firmware version-V1.0</p><form action="/provision" method="post"><h3>Provision</h3><label for="connectivity">Connectivity Type:</label><select id="connectivity" name="connectivity" required><option value="wifi">Wi-Fi</option><option value="gprs">GPRS</option><option value="ethernet">Ethernet</option></select><h3>Wi-Fi Configuration</h3><label for="ssid">SSID:</label><input type="text" id="ssid" name="ssid" placeholder="Enter SSID"><label for="password">Password:</label><input type="text" id="password" name="password" placeholder="Enter Password"><h3>GPRS Configuration</h3><label for="apn">APN:</label><select id="apn" name="apn"><option value="">None</option><option value="airtelgprs.com">Airtel</option><option value="jionet">Jio</option><option value="www">VI</option><option value="custom">Custom</option></select><input type="text" id="customApn" name="customApn" placeholder="Enter Custom APN" style="display: none;"><script>const apnDropdown = document.getElementById('apn');const customApnInput = document.getElementById('customApn');apnDropdown.addEventListener('change', function () {if (apnDropdown.value === 'custom') {customApnInput.style.display = 'block';customApnInput.required = true;} else {customApnInput.style.display = 'none';customApnInput.value = '';customApnInput.required = false;}});</script><h3>Ethernet Configuration</h3><label for="ip">IP Address:</label><input type="text" id="ip" name="ip" placeholder="Enter IP Address"><label for="gateway">Gateway:</label><input type="text" id="gateway" name="gateway" placeholder="Enter Gateway"><label for="subnet">Subnet:</label><input type="text" id="subnet" name="subnet" placeholder="Enter Subnet"><button type="submit" class="btn">Provision</button></form><form action="/remove" method="post"><button type="submit" class="btn">Remove Provision Data</button></form><h3>Debug Console</h3><div id="serialMonitor"></div><div class="monitor-controls"><button onclick="clearMonitor()" class="btn">Clear</button><button onclick="toggleAutoscroll()" id="autoscrollBtn" class="btn">Disable Autoscroll</button></div></div><script>const serialMonitor = document.getElementById('serialMonitor');let autoscroll = true;const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';const ws = new WebSocket(wsProtocol + '//' + window.location.host + '/ws');function getTimestamp() {const now = new Date();return now.toLocaleTimeString();}function appendMessage(message, color = '#00ff00') {const newLine = document.createElement('div');const timestamp = document.createElement('span');timestamp.className = 'timestamp';timestamp.textContent = `[${getTimestamp()}]`;const messageSpan = document.createElement('span');messageSpan.textContent = message;messageSpan.style.color = color;newLine.appendChild(timestamp);newLine.appendChild(messageSpan);serialMonitor.appendChild(newLine);if (autoscroll) {serialMonitor.scrollTop = serialMonitor.scrollHeight;}while (serialMonitor.childNodes.length > 100) {serialMonitor.removeChild(serialMonitor.firstChild);}}function clearMonitor() {serialMonitor.innerHTML = '';appendMessage('Monitor cleared', '#ffff00');}function toggleAutoscroll() {autoscroll = !autoscroll;const btn = document.getElementById('autoscrollBtn');btn.textContent = autoscroll ? 'Disable Autoscroll' : 'Enable Autoscroll';appendMessage(`Autoscroll ${autoscroll ? 'enabled' : 'disabled'}`, '#ffff00');}ws.onmessage = function(event) {appendMessage(event.data);};ws.onclose = function() {appendMessage('WebSocket Connection Closed', '#ff0000');};ws.onerror = function() {appendMessage('WebSocket Error Occurred', '#ff0000');};document.querySelector('form[action="/provision"]').addEventListener('submit', function(e) {appendMessage('Submitting provision data...', '#00ffff');});document.querySelector('form[action="/remove"]').addEventListener('submit', function(e) {appendMessage('Removing provision data...', '#ff9900');});</script></body></html>)rawliteral";
   myserver.on("/", HTTP_GET, [](AsyncWebServerRequest *request)
              { String html = R"rawliteral(<!DOCTYPE html>
 <html lang="en">
@@ -1769,7 +2373,7 @@ bool Devsbot::getNetworkDetails()
       <select id="apn" name="apn">
         <option value="">None</option>
         <option value="airtelgprs.com">Airtel</option>
-        <option value="JioNet">Jio</option>
+        <option value="jionet">Jio</option>
         <option value="www">VI</option>
         <option value="custom">Custom</option>
       </select><input type="text" id="customApn" name="customApn" placeholder="Enter Custom APN" style="display: none;">
@@ -1934,7 +2538,7 @@ bool Devsbot :: readNetworkData()
 
 
 // ============================================================================
-// UPDATED: connectToNetwork() - Add stabilization delay after GPRS connect
+// UPDATED: connectToNetwork() - Removes hardcoded fallback
 // ============================================================================
 bool Devsbot::connectToNetwork()
 {
@@ -1945,11 +2549,9 @@ bool Devsbot::connectToNetwork()
   if (connectivityType == "0") // WiFi
   { 
     Serial.println("Connecting via WiFi...");
-    Serial.println("SSID: " + cnfSsid);
-    if(cnfSsid != "" && cnfPass != "" )
-    {
-      while(wifiStatus != 1)
-      {
+    // ... (WiFi logic remains same) ...
+    if(cnfSsid != "" && cnfPass != "" ) {
+      while(wifiStatus != 1) {
         wifiConnectionChecking(cnfSsid, cnfPass);
         if(wifiStatus == 1) {
             connectionSucess = 1;
@@ -1962,15 +2564,17 @@ bool Devsbot::connectToNetwork()
   else if (connectivityType == "1") // GPRS
   {
     Serial.println("Connecting via GPRS...");
-    String apnToUse = (deviceGprsApn.length() > 0) ? deviceGprsApn : "airtelgprs.com";
+    
+    // FIXED: Pass the raw APN from memory. 
+    // If deviceGprsApn is empty (""), check4Gmodule will automatically 
+    // try "jionet", "airtelgprs.com", etc.
+    String apnToUse = deviceGprsApn; 
     
     if(check4Gmodule(apnToUse)) 
     {
-        // *** CRITICAL FIX: Add stabilization delay ***
         Serial.println("[GPRS] Connection established. Stabilizing for 3 seconds...");
-        delay(3000); // Give SSL/TLS stack time to initialize
+        delay(3000);
         
-        // *** VERIFY connection is still active after delay ***
         if(modem.isGprsConnected()) {
             connectionSucess = 1;
             clientConnectivity = &gsmclient;
@@ -1978,7 +2582,13 @@ bool Devsbot::connectToNetwork()
         } else {
             Serial.println("[GPRS] ERROR: Connection dropped during stabilization!");
             clientConnectivity = nullptr;
+            diagnoseModemIssues(); 
         }
+    }
+    else
+    {
+        Serial.println("[GPRS] Connection failed!");
+        diagnoseModemIssues();
     }
   }
   else 
@@ -1987,10 +2597,8 @@ bool Devsbot::connectToNetwork()
     WiFi.mode(WIFI_AP_STA);
     WiFi.softAP(apSSID.c_str(), apPassword);
   }
-  
   return connectionSucess;
 }
-
 
 
 void Devsbot :: handleProvision(AsyncWebServerRequest *request)
@@ -3005,7 +3613,7 @@ void Devsbot::Loop()
                 
                 if (reconnectSuccess) {
                     Serial.println("[GPRS] Reconnection successful!");
-                    deviceLog("GPRS reconnection successful.");
+                    //deviceLog("GPRS reconnection successful.");
                 } else {
                     Serial.println("[GPRS] Reconnection failed. Will retry in 60s.");
                 }
