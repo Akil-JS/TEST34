@@ -159,8 +159,7 @@ class Devsbot
 
   private:
          
-          // Generic Client pointer logic replaces native HTTPClient httpota;
-          WiFiClientSecure wifiClient; // For WiFi
+          WiFiClient wifiClient; // For WiFi
           
           static inline byte sIOConnectionStatus;
           
